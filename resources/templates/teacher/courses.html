@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('课程管理')}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar}"></header>
+
+<div class="container">
+    <div class="page-head">
+        <h2>课程管理</h2>
+        <div class="filters">
+            <label>学期 <select id="termSelect"></select></label>
+            <button type="button" class="btn btn-primary" id="addBtn">新增课程</button>
+        </div>
+    </div>
+
+    <div class="card hidden" id="formCard">
+        <div class="card-head">
+            <h3 id="formTitle">新增课程</h3>
+        </div>
+        <form id="courseForm">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="fCode">课程代码</label>
+                    <input type="text" id="fCode" required>
+                </div>
+                <div class="field">
+                    <label for="fName">课程名称</label>
+                    <input type="text" id="fName" required>
+                </div>
+                <div class="field">
+                    <label for="fCredit">学分</label>
+                    <input type="number" id="fCredit" min="0.5" max="20" step="0.5" value="3.0">
+                </div>
+                <div class="field">
+                    <label for="fClass">班级</label>
+                    <select id="fClass"></select>
+                </div>
+                <div class="field">
+                    <label for="fTerm">学期</label>
+                    <select id="fTerm"></select>
+                </div>
+                <div class="field">
+                    <label for="fUsual">平时分权重</label>
+                    <input type="number" id="fUsual" min="0" max="1" step="0.05" value="0.30">
+                </div>
+                <div class="field">
+                    <label for="fExam">期末分权重</label>
+                    <input type="number" id="fExam" min="0" max="1" step="0.05" value="0.70">
+                </div>
+            </div>
+            <div class="filters" style="margin-top: 14px">
+                <button type="submit" class="btn btn-primary">保存</button>
+                <button type="button" class="btn" id="cancelBtn">取消</button>
+                <span class="muted">平时分权重与期末分权重之和必须等于 1.00</span>
+            </div>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3>课程列表</h3>
+            <span class="muted" id="totalHint"></span>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th>课程代码</th>
+                    <th>课程名称</th>
+                    <th class="num">学分</th>
+                    <th>班级</th>
+                    <th>学期</th>
+                    <th>成绩构成</th>
+                    <th>操作</th>
+                </tr>
+                </thead>
+                <tbody id="courseBody">
+                <tr><td colspan="7" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <footer th:replace="~{fragments/layout :: footer('权重之和必须等于 1.00')}"></footer>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    const state = { terms: [], classes: [], courses: [], teacherId: null, termId: null, editingId: null, formCourse: null };
+
+    function termName(termId) {
+        const found = state.terms.find(function (item) {
+            return String(item.id) === String(termId);
+        });
+        return found ? found.termName : '-';
+    }
+
+    // 表格里用短学期码（2025-2026-1），完整名称放到 title 里，避免学期列吃掉太多宽度
+    function termCode(termId) {
+        const found = state.terms.find(function (item) {
+            return String(item.id) === String(termId);
+        });
+        return found ? (found.termCode || found.termName) : '-';
+    }
+
+    function className(classId) {
+        const found = state.classes.find(function (item) {
+            return String(item.id) === String(classId);
+        });
+        return found ? found.className : '-';
+    }
+
+    function render() {
+        const body = document.getElementById('courseBody');
+        if (state.courses.length === 0) {
+            App.emptyRow(body, 7, '该学期暂无课程', '点击右上角「新增课程」创建第一门课程');
+            document.getElementById('totalHint').textContent = '共 0 门课程';
+            return;
+        }
+        body.innerHTML = state.courses.map(function (course) {
+            return '<tr>'
+                + '<td>' + App.esc(course.courseCode) + '</td>'
+                + '<td>' + App.esc(course.courseName) + '</td>'
+                + '<td class="num">' + App.money(course.credit, 1) + '</td>'
+                + '<td><span class="cell-ellipsis" title="' + App.esc(className(course.classId)) + '">' + App.esc(className(course.classId)) + '</span></td>'
+                + '<td title="' + App.esc(termName(course.termId)) + '">' + App.esc(termCode(course.termId)) + '</td>'
+                + '<td>平时 ' + App.money(Number(course.usualWeight) * 100, 0) + '% / 期末 '
+                + App.money(Number(course.examWeight) * 100, 0) + '%</td>'
+                + '<td>'
+                + '<div class="row-actions">'
+                + '<a class="btn btn-sm btn-text" href="/teacher/scores/entry?courseId=' + course.id + '">录入</a>'
+                + '<button type="button" class="btn btn-sm btn-text" data-action="edit" data-id="' + course.id + '">编辑</button>'
+                + '<button type="button" class="btn btn-sm btn-text btn-danger" data-action="delete" data-id="' + course.id + '">删除</button>'
+                + '</div>'
+                + '</td>'
+                + '</tr>';
+        }).join('');
+        document.getElementById('totalHint').textContent = '共 ' + state.courses.length + ' 门课程';
+    }
+
+    async function load() {
+        var termId = document.getElementById('termSelect').value;
+        App.skeletonRows(document.getElementById('courseBody'), 7, 5);
+        state.courses = (await App.api('/api/courses?termId=' + encodeURIComponent(termId))) || [];
+        render();
+    }
+
+    // 学期/班级可能比点击晚到位：先占位，数据到了再回填，避免“点了没反应”
+    function fillFormSelects(course) {
+        var termSelect = document.getElementById('fTerm');
+        var classSelect = document.getElementById('fClass');
+        var termValue = course ? course.termId : (state.termId || (state.terms.length ? state.terms[0].id : ''));
+        var classValue = course ? course.classId : (state.classes.length ? state.classes[0].id : '');
+
+        if (state.terms.length === 0) {
+            termSelect.innerHTML = '<option value="">学期加载中…</option>';
+        } else {
+            App.fillSelect(termSelect, state.terms, 'id', 'termName', termValue);
+        }
+
+        if (state.classes.length === 0) {
+            classSelect.innerHTML = '<option value="">班级加载中…</option>';
+        } else {
+            classSelect.innerHTML = state.classes.map(function (item) {
+                return '<option value="' + item.id + '">' + App.esc(item.className) + '</option>';
+            }).join('');
+            classSelect.value = String(classValue);
+        }
+    }
+
+    function openForm(course) {
+        state.editingId = course ? course.id : null;
+        state.formCourse = course || null;
+        document.getElementById('formTitle').textContent = course ? '编辑课程' : '新增课程';
+        document.getElementById('fCode').value = course ? course.courseCode : '';
+        document.getElementById('fName').value = course ? course.courseName : '';
+        document.getElementById('fCredit').value = course ? course.credit : 3.0;
+        fillFormSelects(course);
+        document.getElementById('fUsual').value = course ? course.usualWeight : 0.30;
+        document.getElementById('fExam').value = course ? course.examWeight : 0.70;
+        document.getElementById('formCard').classList.remove('hidden');
+        document.getElementById('fCode').focus();
+    }
+
+    function closeForm() {
+        state.editingId = null;
+        state.formCourse = null;
+        document.getElementById('formCard').classList.add('hidden');
+        document.getElementById('courseForm').reset();
+    }
+
+    async function submitForm(event) {
+        event.preventDefault();
+        var usual = Number(document.getElementById('fUsual').value);
+        var exam = Number(document.getElementById('fExam').value);
+        if (Math.abs(usual + exam - 1) > 0.0001) {
+            App.toast('平时分权重 + 期末分权重必须等于 1.00（当前 ' + (usual + exam).toFixed(2) + '）', 'error');
+            document.getElementById('fExam').focus();
+            return;
+        }
+        var payload = {
+            courseCode: document.getElementById('fCode').value.trim(),
+            courseName: document.getElementById('fName').value.trim(),
+            credit: Number(document.getElementById('fCredit').value),
+            teacherId: state.teacherId,
+            classId: Number(document.getElementById('fClass').value),
+            termId: Number(document.getElementById('fTerm').value),
+            usualWeight: usual,
+            examWeight: exam,
+            status: 1
+        };
+        if (!payload.classId || !payload.termId) {
+            App.toast('学期与班级数据还在加载，请稍候再试', 'error');
+            return;
+        }
+        var button = event.target.querySelector('button[type="submit"]');
+        App.setBusy(button, true, '保存中…');
+        try {
+            if (state.editingId) {
+                await App.api('/api/courses/' + state.editingId, { method: 'PUT', body: payload });
+                App.toast('修改成功', 'success');
+            } else {
+                await App.api('/api/courses', { method: 'POST', body: payload });
+                App.toast('新增成功', 'success');
+            }
+            closeForm();
+            document.getElementById('termSelect').value = payload.termId;
+            await load();
+        } catch (error) {
+            App.toast(error.message, 'error');
+        } finally {
+            App.setBusy(button, false);
+        }
+    }
+
+    function bindActions() {
+        document.getElementById('termSelect').addEventListener('change', function () {
+            load().catch(function (error) {
+                App.toast(error.message, 'error');
+            });
+        });
+
+        document.getElementById('addBtn').addEventListener('click', function () {
+            openForm(null);
+        });
+
+        document.getElementById('cancelBtn').addEventListener('click', closeForm);
+        document.getElementById('courseForm').addEventListener('submit', submitForm);
+
+        document.getElementById('courseBody').addEventListener('click', async function (event) {
+            const action = event.target.getAttribute('data-action');
+            if (!action) {
+                return;
+            }
+            const id = Number(event.target.getAttribute('data-id'));
+            const course = state.courses.find(function (item) {
+                return item.id === id;
+            });
+            if (!course) {
+                return;
+            }
+            if (action === 'edit') {
+                openForm(course);
+                return;
+            }
+            if (!await App.confirm({
+                title: '删除课程',
+                message: '确认删除「' + course.courseName + '」？已有成绩的课程不允许删除。',
+                okText: '删除',
+                danger: true
+            })) {
+                return;
+            }
+            try {
+                await App.api('/api/courses/' + id, { method: 'DELETE' });
+                App.toast('删除成功', 'success');
+                await load();
+            } catch (error) {
+                App.toast(error.message, 'error');
+            }
+        });
+    }
+
+    async function init() {
+        try {
+            const me = await App.api('/api/auth/me');
+            state.teacherId = me ? me.id : null;
+            state.terms = (await App.api('/api/terms')) || [];
+            state.classes = (await App.api('/api/classes')) || [];
+
+            const termSelect = document.getElementById('termSelect');
+            if (state.terms.length === 0) {
+                App.toast('暂无学期数据', 'error');
+                return;
+            }
+            const current = state.terms.find(function (item) {
+                return item.isCurrent === 1;
+            }) || state.terms[0];
+            App.fillSelect(termSelect, state.terms, 'id', 'termName', current.id);
+            App.fillSelect(document.getElementById('fTerm'), state.terms, 'id', 'termName', current.id);
+            state.termId = current.id;
+
+            document.getElementById('fClass').innerHTML = state.classes.map(function (item) {
+                return '<option value="' + item.id + '">' + App.esc(item.className) + '</option>';
+            }).join('');
+
+            // 表单若在数据到达前已打开，回填学期与班级
+            if (!document.getElementById('formCard').classList.contains('hidden')) {
+                fillFormSelects(state.formCourse);
+            }
+
+            await load();
+        } catch (error) {
+            App.toast(error.message, 'error');
+        }
+    }
+
+    // 先绑定交互再拉数据：避免首屏「新增课程」在接口返回前点了没反应
+    bindActions();
+    init();
+</script>
+</body>
+</html>

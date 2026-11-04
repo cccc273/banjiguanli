@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('学生名单')}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar}"></header>
+
+<div class="container">
+    <div class="page-head">
+        <h2>学生名单</h2>
+        <div class="filters">
+            <input type="text" id="keyword" placeholder="学号或姓名">
+            <button type="button" class="btn btn-primary" id="searchBtn">查询</button>
+            <button type="button" class="btn" id="addBtn">新增学生</button>
+        </div>
+    </div>
+
+    <div class="card hidden" id="formCard">
+        <div class="card-head">
+            <h3 id="formTitle">新增学生</h3>
+        </div>
+        <form id="studentForm">
+            <div class="form-grid">
+                <div class="field">
+                    <label for="fSno">学号</label>
+                    <input type="text" id="fSno" required>
+                </div>
+                <div class="field">
+                    <label for="fName">姓名</label>
+                    <input type="text" id="fName" required>
+                </div>
+                <div class="field">
+                    <label for="fGender">性别</label>
+                    <select id="fGender">
+                        <option value="男">男</option>
+                        <option value="女">女</option>
+                    </select>
+                </div>
+                <div class="field">
+                    <label for="fClass">班级</label>
+                    <select id="fClass"></select>
+                </div>
+                <div class="field">
+                    <label for="fPhone">手机号</label>
+                    <input type="text" id="fPhone" placeholder="11 位手机号，可留空">
+                </div>
+                <div class="field">
+                    <label for="fEmail">邮箱</label>
+                    <input type="text" id="fEmail">
+                </div>
+                <div class="field">
+                    <label for="fEnrollYear">入学年份</label>
+                    <input type="number" id="fEnrollYear" min="2000" max="2100">
+                </div>
+                <div class="field">
+                    <label for="fStatus">状态</label>
+                    <select id="fStatus">
+                        <option value="1">在读</option>
+                        <option value="0">停用</option>
+                    </select>
+                </div>
+            </div>
+            <div class="filters" style="margin-top: 14px">
+                <button type="submit" class="btn btn-primary">保存</button>
+                <button type="button" class="btn" id="cancelBtn">取消</button>
+                <span class="muted">新增学生默认登录密码 123456</span>
+            </div>
+        </form>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3>班级学生</h3>
+            <span class="muted" id="totalHint"></span>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th>学号</th>
+                    <th>姓名</th>
+                    <th>性别</th>
+                    <th>班级</th>
+                    <th>手机号</th>
+                    <th>邮箱</th>
+                    <th class="num">入学年份</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                </tr>
+                </thead>
+                <tbody id="studentBody">
+                <tr><td colspan="9" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="pager">
+            <span id="pagerInfo">-</span>
+            <button type="button" class="btn btn-sm" id="prevBtn">上一页</button>
+            <button type="button" class="btn btn-sm" id="nextBtn">下一页</button>
+        </div>
+    </div>
+
+    <footer th:replace="~{fragments/layout :: footer('新增学生默认登录密码 123456')}"></footer>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    const state = { classes: [], page: 1, size: 20, editingId: null, formClassId: null, records: [] };
+
+    function className(classId) {
+        const found = state.classes.find(function (item) {
+            return String(item.id) === String(classId);
+        });
+        return found ? found.className : '-';
+    }
+
+    function renderTable(result) {
+        state.records = (result && result.records) || [];
+        const body = document.getElementById('studentBody');
+        if (state.records.length === 0) {
+            App.emptyRow(body, 9, '没有符合条件的学生',
+                document.getElementById('keyword').value.trim() ? '试试清空关键字重新查询' : '点击右上角「新增学生」录入第一名学生');
+        } else {
+            body.innerHTML = state.records.map(function (student) {
+                return '<tr>'
+                    + '<td>' + App.esc(student.sno) + '</td>'
+                    + '<td>' + App.esc(student.name) + '</td>'
+                    + '<td>' + App.esc(student.gender || '-') + '</td>'
+                    + '<td>' + App.esc(className(student.classId)) + '</td>'
+                    + '<td><span class="cell-ellipsis" title="' + App.esc(student.phone || '') + '">' + App.esc(student.phone || '-') + '</span></td>'
+                    + '<td><span class="cell-ellipsis is-wide" title="' + App.esc(student.email || '') + '">' + App.esc(student.email || '-') + '</span></td>'
+                    + '<td class="num">' + (student.enrollYear || '-') + '</td>'
+                    + '<td>' + (student.status === 1
+                        ? '<span class="badge badge-pass">在读</span>'
+                        : '<span class="badge badge-empty">停用</span>') + '</td>'
+                    + '<td>'
+                    + '<div class="row-actions">'
+                    + '<button type="button" class="btn btn-sm btn-text" data-action="edit" data-id="' + student.id + '">编辑</button>'
+                    + '<button type="button" class="btn btn-sm btn-text btn-danger" data-action="delete" data-id="' + student.id + '">删除</button>'
+                    + '</div>'
+                    + '</td>'
+                    + '</tr>';
+            }).join('');
+        }
+        const total = result ? result.total : 0;
+        const pages = result ? result.pages : 0;
+        document.getElementById('pagerInfo').textContent =
+            '第 ' + (result ? result.page : 1) + ' / ' + (pages === 0 ? 1 : pages) + ' 页，共 ' + total + ' 条';
+        document.getElementById('totalHint').textContent = '共 ' + total + ' 名学生';
+        document.getElementById('prevBtn').disabled = !result || result.page <= 1;
+        document.getElementById('nextBtn').disabled = !result || result.page >= pages;
+    }
+
+    async function load() {
+        const keyword = document.getElementById('keyword').value.trim();
+        const params = new URLSearchParams();
+        params.set('page', state.page);
+        params.set('size', state.size);
+        if (keyword) {
+            params.set('keyword', keyword);
+        }
+        App.skeletonRows(document.getElementById('studentBody'), 9, 6);
+        renderTable(await App.api('/api/students?' + params.toString()));
+    }
+
+    // 班级下拉可能比用户点击晚到达：先占位，数据到了再回填
+    function fillClassOptions(selected) {
+        const select = document.getElementById('fClass');
+        if (state.classes.length === 0) {
+            select.innerHTML = '<option value="">班级数据加载中…</option>';
+            return;
+        }
+        select.innerHTML = state.classes.map(function (item) {
+            return '<option value="' + item.id + '">' + App.esc(item.className) + '</option>';
+        }).join('');
+        select.value = selected ? String(selected) : String(state.classes[0].id);
+    }
+
+    function openForm(student) {
+        state.editingId = student ? student.id : null;
+        state.formClassId = student ? student.classId : null;
+        document.getElementById('formTitle').textContent = student ? '编辑学生' : '新增学生';
+        document.getElementById('fSno').value = student ? student.sno : '';
+        document.getElementById('fName').value = student ? student.name : '';
+        document.getElementById('fGender').value = student && student.gender ? student.gender : '男';
+        fillClassOptions(state.formClassId);
+        document.getElementById('fPhone').value = student && student.phone ? student.phone : '';
+        document.getElementById('fEmail').value = student && student.email ? student.email : '';
+        document.getElementById('fEnrollYear').value = student && student.enrollYear ? student.enrollYear : 2024;
+        document.getElementById('fStatus').value = student && student.status === 0 ? '0' : '1';
+        document.getElementById('formCard').classList.remove('hidden');
+        document.getElementById('fSno').focus();
+    }
+
+    function closeForm() {
+        state.editingId = null;
+        state.formClassId = null;
+        document.getElementById('formCard').classList.add('hidden');
+        document.getElementById('studentForm').reset();
+    }
+
+    async function submitForm(event) {
+        event.preventDefault();
+        var phone = document.getElementById('fPhone').value.trim();
+        if (phone && !/^1\d{10}$/.test(phone)) {
+            App.toast('手机号格式不正确', 'error');
+            document.getElementById('fPhone').focus();
+            return;
+        }
+        var classId = Number(document.getElementById('fClass').value);
+        if (!classId) {
+            App.toast('班级数据还在加载，请稍候再试', 'error');
+            return;
+        }
+        var payload = {
+            sno: document.getElementById('fSno').value.trim(),
+            name: document.getElementById('fName').value.trim(),
+            gender: document.getElementById('fGender').value,
+            classId: classId,
+            phone: phone,
+            email: document.getElementById('fEmail').value.trim(),
+            enrollYear: Number(document.getElementById('fEnrollYear').value),
+            status: Number(document.getElementById('fStatus').value)
+        };
+        var button = event.target.querySelector('button[type="submit"]');
+        App.setBusy(button, true, '保存中…');
+        try {
+            if (state.editingId) {
+                await App.api('/api/students/' + state.editingId, { method: 'PUT', body: payload });
+                App.toast('修改成功', 'success');
+            } else {
+                await App.api('/api/students', { method: 'POST', body: payload });
+                App.toast('新增成功', 'success');
+            }
+            closeForm();
+            await load();
+        } catch (error) {
+            App.toast(error.message, 'error');
+        } finally {
+            App.setBusy(button, false);
+        }
+    }
+
+    function bindTableActions() {
+        document.getElementById('studentBody').addEventListener('click', async function (event) {
+            const target = event.target;
+            const action = target.getAttribute('data-action');
+            if (!action) {
+                return;
+            }
+            const id = Number(target.getAttribute('data-id'));
+            const student = state.records.find(function (item) {
+                return item.id === id;
+            });
+            if (!student) {
+                return;
+            }
+            if (action === 'edit') {
+                openForm(student);
+                return;
+            }
+            if (!await App.confirm({
+                title: '删除学生',
+                message: '确认删除「' + student.name + '」？其登录账号将同时停用，已录入的成绩记录保留。',
+                okText: '删除',
+                danger: true
+            })) {
+                return;
+            }
+            try {
+                await App.api('/api/students/' + id, { method: 'DELETE' });
+                App.toast('删除成功', 'success');
+                await load();
+            } catch (error) {
+                App.toast(error.message, 'error');
+            }
+        });
+    }
+
+    function bindActions() {
+        document.getElementById('searchBtn').addEventListener('click', function () {
+            state.page = 1;
+            load().catch(function (error) {
+                App.toast(error.message, 'error');
+            });
+        });
+        document.getElementById('keyword').addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') {
+                state.page = 1;
+                load().catch(function (error) {
+                    App.toast(error.message, 'error');
+                });
+            }
+        });
+        document.getElementById('prevBtn').addEventListener('click', function () {
+            state.page = Math.max(1, state.page - 1);
+            load().catch(function (error) {
+                App.toast(error.message, 'error');
+            });
+        });
+        document.getElementById('nextBtn').addEventListener('click', function () {
+            state.page = state.page + 1;
+            load().catch(function (error) {
+                App.toast(error.message, 'error');
+            });
+        });
+        document.getElementById('addBtn').addEventListener('click', function () {
+            openForm(null);
+        });
+        document.getElementById('cancelBtn').addEventListener('click', closeForm);
+        document.getElementById('studentForm').addEventListener('submit', submitForm);
+        bindTableActions();
+    }
+
+    async function init() {
+        try {
+            state.classes = (await App.api('/api/classes')) || [];
+            fillClassOptions(state.formClassId);
+            await load();
+        } catch (error) {
+            App.toast(error.message, 'error');
+        }
+    }
+
+    // 先绑定交互再拉数据：避免首屏按钮在接口返回前点了没反应
+    bindActions();
+    init();
+</script>
+</body>
+</html>

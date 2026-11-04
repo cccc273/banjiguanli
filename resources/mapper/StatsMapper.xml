@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.banjiguanli.mapper.StatsMapper">
+
+    <select id="selectCourseStats" resultType="com.example.banjiguanli.vo.CourseStatsVO">
+        SELECT COUNT(s.id) AS total_count,
+               ROUND(AVG(s.total_score), 2) AS avg_score,
+               CASE WHEN COUNT(s.id) = 0 THEN 0
+                    ELSE ROUND(SUM(CASE WHEN s.is_pass = 1 THEN 1 ELSE 0 END) * 100.0 / COUNT(s.id), 2)
+               END AS pass_rate,
+               MAX(s.total_score) AS max_score,
+               MIN(s.total_score) AS min_score
+        FROM tb_score s
+        WHERE s.course_id = #{courseId} AND s.status = 'SUBMITTED'
+    </select>
+
+    <select id="selectDraftCount" resultType="long">
+        SELECT COUNT(*) FROM tb_score WHERE course_id = #{courseId} AND status = 'DRAFT'
+    </select>
+
+    <select id="selectTotalsByCourse" resultType="java.math.BigDecimal">
+        SELECT total_score FROM tb_score
+        WHERE course_id = #{courseId} AND status = 'SUBMITTED'
+    </select>
+
+    <select id="selectClassStats" resultType="com.example.banjiguanli.vo.ClassStatsVO">
+        SELECT c.id AS course_id,
+               c.course_name,
+               c.credit,
+               SUM(CASE WHEN s.status = 'SUBMITTED' THEN 1 ELSE 0 END) AS submitted_count,
+               SUM(CASE WHEN s.status = 'DRAFT' THEN 1 ELSE 0 END) AS draft_count,
+               COUNT(s.id) AS total_count,
+               ROUND(AVG(CASE WHEN s.status = 'SUBMITTED' THEN s.total_score END), 2) AS avg_score,
+               CASE WHEN SUM(CASE WHEN s.status = 'SUBMITTED' THEN 1 ELSE 0 END) = 0 THEN NULL
+                    ELSE ROUND(SUM(CASE WHEN s.status = 'SUBMITTED' AND s.is_pass = 1 THEN 1 ELSE 0 END) * 100.0
+                               / SUM(CASE WHEN s.status = 'SUBMITTED' THEN 1 ELSE 0 END), 2)
+               END AS pass_rate,
+               MAX(CASE WHEN s.status = 'SUBMITTED' THEN s.total_score END) AS max_score,
+               MIN(CASE WHEN s.status = 'SUBMITTED' THEN s.total_score END) AS min_score,
+               CASE WHEN SUM(CASE WHEN s.status = 'SUBMITTED' THEN 1 ELSE 0 END) &gt; 0 THEN 'SUBMITTED'
+                    WHEN COUNT(s.id) &gt; 0 THEN 'DRAFT'
+                    ELSE 'EMPTY'
+               END AS record_status
+        FROM tb_course c
+        LEFT JOIN tb_score s ON s.course_id = c.id
+        WHERE c.deleted = 0
+        <if test="termId != null">AND c.term_id = #{termId}</if>
+        GROUP BY c.id, c.course_name, c.credit
+        ORDER BY c.id ASC
+    </select>
+
+    <select id="selectMyStats" resultType="com.example.banjiguanli.vo.MyStatsVO">
+        SELECT ROUND(AVG(s.total_score), 2) AS avg_score,
+               COALESCE(SUM(CASE WHEN s.is_pass = 1 THEN 1 ELSE 0 END), 0) AS pass_count,
+               COUNT(s.id) AS total_count
+        FROM tb_score s
+        JOIN tb_course c ON c.id = s.course_id
+        WHERE s.student_id = #{studentId} AND s.status = 'SUBMITTED' AND c.deleted = 0
+        <if test="termId != null">AND c.term_id = #{termId}</if>
+    </select>
+
+    <select id="selectMyRank" resultType="java.lang.Integer">
+        SELECT COUNT(*) + 1
+        FROM (
+            SELECT s.student_id AS sid, AVG(s.total_score) AS avg_total
+            FROM tb_score s
+            JOIN tb_course c ON c.id = s.course_id
+            WHERE s.status = 'SUBMITTED' AND c.deleted = 0
+            <if test="termId != null">AND c.term_id = #{termId}</if>
+            GROUP BY s.student_id
+        ) t
+        WHERE t.avg_total &gt; COALESCE((
+            SELECT AVG(s2.total_score)
+            FROM tb_score s2
+            JOIN tb_course c2 ON c2.id = s2.course_id
+            WHERE s2.student_id = #{studentId} AND s2.status = 'SUBMITTED' AND c2.deleted = 0
+            <if test="termId != null">AND c2.term_id = #{termId}</if>
+        ), 0)
+    </select>
+</mapper>

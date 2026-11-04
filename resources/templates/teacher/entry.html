@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('成绩录入')}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar}"></header>
+
+<div class="container">
+    <div class="page-head">
+        <div>
+            <h2>成绩录入</h2>
+            <p class="sub" id="courseInfo">请选择课程</p>
+        </div>
+        <div class="filters">
+            <label>学期 <select id="termSelect"></select></label>
+            <label>课程 <select id="courseSelect"></select></label>
+            <a class="btn" href="/teacher/scores">返回成绩列表</a>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <div class="toolbar">
+                <div class="segmented" id="filterGroup">
+                    <button type="button" data-filter="all" class="is-active">全部</button>
+                    <button type="button" data-filter="empty">未录入</button>
+                    <button type="button" data-filter="partial">缺一项</button>
+                    <button type="button" data-filter="fail">不及格</button>
+                </div>
+                <span class="badge badge-draft hidden" id="lockHint">已提交，需解锁后修改</span>
+            </div>
+            <div class="toolbar">
+                <button type="button" class="btn btn-primary" id="saveBtn">保存草稿</button>
+                <button type="button" class="btn" id="submitBtn">提交成绩</button>
+                <button type="button" class="btn" id="unlockBtn">解锁修改</button>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th style="width: 42px">#</th>
+                    <th>学号</th>
+                    <th>姓名</th>
+                    <th class="num">平时分</th>
+                    <th class="num">期末分</th>
+                    <th class="num">总评</th>
+                    <th>结果</th>
+                    <th>备注</th>
+                    <th>状态</th>
+                </tr>
+                </thead>
+                <tbody id="entryBody">
+                <tr><td colspan="9" class="empty">请先选择课程</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="summary-bar" id="summaryBar">
+            <span id="summaryFill">正在读取学生名单…</span>
+            <span class="sep"></span>
+            <span id="summaryAvg">平均分 -</span>
+            <span class="sep"></span>
+            <span id="summaryPass">预计及格 -</span>
+            <span class="spacer"></span>
+            <span class="save-hint" id="saveHint"></span>
+        </div>
+        <div class="card-foot">
+            <span><span class="kbd">Enter</span> 下一行 · <span class="kbd">Shift</span>+<span class="kbd">Enter</span> 上一行 · <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> 保存</span>
+            <span>支持从 Excel 复制两列分数后，选中「平时分」直接 <span class="kbd">Ctrl</span>+<span class="kbd">V</span> 粘贴</span>
+        </div>
+    </div>
+
+    <footer th:replace="~{fragments/layout :: footer('修改需在解锁后进行')}"></footer>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    var state = {
+        terms: [],
+        courses: [],
+        courseId: null,
+        course: null,
+        rows: [],
+        locked: false,
+        filter: 'all',
+        savedAt: ''
+    };
+
+    function weight(value, fallback) {
+        var number = Number(value);
+        return Number.isFinite(number) && number > 0 ? number : fallback;
+    }
+
+    function toNumberOrNull(value) {
+        if (value === '' || value === null || value === undefined) {
+            return null;
+        }
+        var number = Number(value);
+        return Number.isNaN(number) ? null : number;
+    }
+
+    function calcTotal(usual, exam) {
+        if (usual === null || exam === null) {
+            return null;
+        }
+        var w1 = weight(state.course && state.course.usualWeight, 0.3);
+        var w2 = weight(state.course && state.course.examWeight, 0.7);
+        return Math.round((usual * w1 + exam * w2) * 10) / 10;
+    }
+
+    function passScore() {
+        return state.course ? Number(state.course.passScore || 60) : 60;
+    }
+
+    function isInvalid(value) {
+        return value !== '' && value !== null && value !== undefined
+            && (Number.isNaN(Number(value)) || Number(value) < 0 || Number(value) > 100);
+    }
+
+    function hasDirty() {
+        return state.rows.some(function (row) {
+            return row.dirty;
+        });
+    }
+
+    function visibleRows() {
+        return state.rows.filter(function (row) {
+            var usualEmpty = row.usualScore === '' || row.usualScore === null || row.usualScore === undefined;
+            var examEmpty = row.examScore === '' || row.examScore === null || row.examScore === undefined;
+            if (state.filter === 'empty') {
+                return usualEmpty && examEmpty;
+            }
+            if (state.filter === 'partial') {
+                return usualEmpty !== examEmpty;
+            }
+            if (state.filter === 'fail') {
+                var total = calcTotal(toNumberOrNull(row.usualScore), toNumberOrNull(row.examScore));
+                return total !== null && total < passScore();
+            }
+            return true;
+        });
+    }
+
+    function render() {
+        var body = document.getElementById('entryBody');
+        var lockHint = document.getElementById('lockHint');
+        var saveBtn = document.getElementById('saveBtn');
+        var submitBtn = document.getElementById('submitBtn');
+
+        updateCourseInfo();
+
+        if (!state.courseId) {
+            body.innerHTML = '<tr><td colspan="9" class="empty">'
+                + '<div class="empty-title">尚未选择课程</div>'
+                + '<div class="empty-desc">在上方选择学期与课程后即可整班录入</div>'
+                + '</td></tr>';
+            lockHint.classList.add('hidden');
+            saveBtn.disabled = false;
+            submitBtn.disabled = false;
+            updateSummary();
+            return;
+        }
+
+        lockHint.classList.toggle('hidden', !state.locked);
+        saveBtn.disabled = state.locked;
+        submitBtn.disabled = state.locked;
+
+        var rows = visibleRows();
+        if (state.rows.length === 0) {
+            App.emptyRow(body, 9, '该班级暂无学生', '请先在「学生名单」中添加学生');
+            updateSummary();
+            return;
+        }
+        if (rows.length === 0) {
+            App.emptyRow(body, 9, '当前筛选下没有学生', '切换到「全部」查看完整名单');
+            updateSummary();
+            return;
+        }
+
+        body.innerHTML = rows.map(function (row, position) {
+            var disabled = state.locked ? ' disabled' : '';
+            var usual = row.usualScore === null || row.usualScore === undefined ? '' : row.usualScore;
+            var exam = row.examScore === null || row.examScore === undefined ? '' : row.examScore;
+            var total = calcTotal(toNumberOrNull(usual), toNumberOrNull(exam));
+            var passText = total === null
+                ? '<span class="muted">-</span>'
+                : (total >= passScore()
+                    ? '<span class="badge badge-pass">及格</span>'
+                    : '<span class="badge badge-fail">不及格</span>');
+            var usualClass = 'score-input' + (isInvalid(usual) ? ' input-error' : '');
+            var examClass = 'score-input' + (isInvalid(exam) ? ' input-error' : '');
+            var rowClass = row.dirty ? ' class="is-dirty"' : '';
+            return '<tr' + rowClass + '>'
+                + '<td class="muted">' + (position + 1) + '</td>'
+                + '<td>' + App.esc(row.sno) + '</td>'
+                + '<td>' + App.esc(row.studentName) + '</td>'
+                + '<td class="num"><input class="' + usualClass + '" type="number" min="0" max="100" step="0.1"'
+                + ' inputmode="decimal" data-idx="' + state.rows.indexOf(row) + '" data-field="usualScore"'
+                + ' value="' + usual + '"' + disabled + ' aria-label="平时分"></td>'
+                + '<td class="num"><input class="' + examClass + '" type="number" min="0" max="100" step="0.1"'
+                + ' inputmode="decimal" data-idx="' + state.rows.indexOf(row) + '" data-field="examScore"'
+                + ' value="' + exam + '"' + disabled + ' aria-label="期末分"></td>'
+                + '<td class="num" data-total="' + state.rows.indexOf(row) + '">'
+                + (total === null ? '<span class="muted">-</span>' : App.money(total, 1)) + '</td>'
+                + '<td data-pass="' + state.rows.indexOf(row) + '">' + passText + '</td>'
+                + '<td><input type="text" data-idx="' + state.rows.indexOf(row) + '" data-field="remark"'
+                + ' value="' + App.esc(row.remark || '') + '"' + disabled + ' style="width: 140px" aria-label="备注"></td>'
+                + '<td>' + App.statusBadge(row.status) + '</td>'
+                + '</tr>';
+        }).join('');
+
+        updateSummary();
+    }
+
+    function updateCourseInfo() {
+        var info = document.getElementById('courseInfo');
+        if (!state.courseId || !state.course) {
+            info.textContent = '请选择课程';
+            return;
+        }
+        var course = state.course;
+        info.textContent = course.courseName + '（' + course.courseCode + '） · 平时 '
+            + App.money(Number(course.usualWeight) * 100, 0) + '% + 期末 '
+            + App.money(Number(course.examWeight) * 100, 0) + '% · 及格线 ' + course.passScore + ' 分'
+            + (state.locked ? ' · 已提交' : '');
+    }
+
+    function updateSummary() {
+        var filled = 0;
+        var sum = 0;
+        var pass = 0;
+        state.rows.forEach(function (row) {
+            var total = calcTotal(toNumberOrNull(row.usualScore), toNumberOrNull(row.examScore));
+            if (total === null) {
+                return;
+            }
+            filled = filled + 1;
+            sum = sum + total;
+            if (total >= passScore()) {
+                pass = pass + 1;
+            }
+        });
+        var total = state.rows.length;
+        document.getElementById('summaryFill').innerHTML =
+            '已填 <strong>' + filled + '</strong> / ' + total + ' 人';
+        document.getElementById('summaryAvg').textContent =
+            filled === 0 ? '平均分 -' : '平均分 ' + App.money(sum / filled, 2) + '（预览）';
+        document.getElementById('summaryPass').textContent =
+            filled === 0 ? '预计及格 -'
+                : '预计及格 ' + pass + ' 人（' + App.percent(pass * 100 / filled) + '）';
+        var filters = {
+            all: total,
+            empty: 0,
+            partial: 0,
+            fail: 0
+        };
+        state.rows.forEach(function (row) {
+            var usualEmpty = row.usualScore === '' || row.usualScore === null || row.usualScore === undefined;
+            var examEmpty = row.examScore === '' || row.examScore === null || row.examScore === undefined;
+            if (usualEmpty && examEmpty) {
+                filters.empty = filters.empty + 1;
+            }
+            if (usualEmpty !== examEmpty) {
+                filters.partial = filters.partial + 1;
+            }
+            var preview = calcTotal(toNumberOrNull(row.usualScore), toNumberOrNull(row.examScore));
+            if (preview !== null && preview < passScore()) {
+                filters.fail = filters.fail + 1;
+            }
+        });
+        document.querySelectorAll('#filterGroup button').forEach(function (button) {
+            var key = button.getAttribute('data-filter');
+            var base = { all: '全部', empty: '未录入', partial: '缺一项', fail: '不及格' }[key];
+            button.textContent = base + ' ' + filters[key];
+        });
+        document.getElementById('saveHint').textContent =
+            state.savedAt ? '已保存 ' + state.savedAt : (hasDirty() ? '有未保存修改' : '');
+    }
+
+    function cellInput(idx, field) {
+        return document.querySelector('input[data-idx="' + idx + '"][data-field="' + field + '"]');
+    }
+
+    function updateRowCells(row, idx) {
+        var total = calcTotal(toNumberOrNull(row.usualScore), toNumberOrNull(row.examScore));
+        var totalCell = document.querySelector('[data-total="' + idx + '"]');
+        var passCell = document.querySelector('[data-pass="' + idx + '"]');
+        if (totalCell) {
+            totalCell.innerHTML = total === null ? '<span class="muted">-</span>' : App.money(total, 1);
+        }
+        if (passCell) {
+            passCell.innerHTML = total === null
+                ? '<span class="muted">-</span>'
+                : (total >= passScore()
+                    ? '<span class="badge badge-pass">及格</span>'
+                    : '<span class="badge badge-fail">不及格</span>');
+        }
+        var tr = cellInput(idx, 'usualScore');
+        if (tr) {
+            tr.closest('tr').classList.toggle('is-dirty', row.dirty);
+        }
+    }
+
+    function setRowValue(row, field, value) {
+        row[field] = value;
+        row.dirty = String(row[field] === '' ? '' : row[field]) !== String(row['_' + field] === undefined ? '' : row['_' + field]);
+    }
+
+    function onInput(event) {
+        var target = event.target;
+        var field = target.getAttribute('data-field');
+        var idx = target.getAttribute('data-idx');
+        if (idx === null || field === null) {
+            return;
+        }
+        var row = state.rows[Number(idx)];
+        if (field === 'remark') {
+            row.remark = target.value;
+            row.dirty = (row.remark || '') !== (row._remark || '');
+        } else {
+            var raw = target.value === '' ? '' : Number(target.value);
+            row[field] = raw;
+            row.dirty = String(raw) !== String(row['_' + field] === undefined ? '' : row['_' + field] === null ? '' : row['_' + field]);
+            var invalid = isInvalid(raw);
+            target.classList.toggle('input-error', invalid);
+            if (invalid) {
+                target.title = '分数必须在 0~100 之间';
+            } else {
+                target.removeAttribute('title');
+            }
+            target.closest('tr').classList.toggle('is-error', invalid);
+        }
+        updateRowCells(row, Number(idx));
+        updateSummary();
+    }
+
+    function moveFocus(currentInput, direction) {
+        var field = currentInput.getAttribute('data-field');
+        var idx = Number(currentInput.getAttribute('data-idx'));
+        var ordered = visibleRows();
+        var currentPosition = ordered.indexOf(state.rows[idx]);
+        if (currentPosition < 0) {
+            return;
+        }
+        var next = ordered[currentPosition + direction];
+        if (!next) {
+            currentInput.blur();
+            return;
+        }
+        var nextIdx = state.rows.indexOf(next);
+        var target = cellInput(nextIdx, field);
+        if (target) {
+            target.focus();
+            target.select();
+        }
+    }
+
+    function onKeydown(event) {
+        var target = event.target;
+        if (!target.getAttribute || !target.getAttribute('data-idx')) {
+            return;
+        }
+        if (event.key === 'Enter') {
+            if (event.ctrlKey || event.metaKey) {
+                event.preventDefault();
+                saveDraft(document.getElementById('saveBtn'));
+                return;
+            }
+            event.preventDefault();
+            moveFocus(target, event.shiftKey ? -1 : 1);
+        }
+    }
+
+    function parseClipboard(text) {
+        return text.replace(/\r/g, '').split('\n').filter(function (line) {
+            return line.trim() !== '';
+        }).map(function (line) {
+            return line.split(/[\t,;]+/).map(function (cell) {
+                return cell.trim();
+            });
+        });
+    }
+
+    function onPaste(event) {
+        var target = event.target;
+        var field = target.getAttribute('data-field');
+        if (field !== 'usualScore' && field !== 'examScore') {
+            return;
+        }
+        var text = (event.clipboardData || window.clipboardData).getData('text');
+        if (!text || !/[\t\n]/.test(text)) {
+            return;
+        }
+        event.preventDefault();
+        var matrix = parseClipboard(text);
+        var startIdx = Number(target.getAttribute('data-idx'));
+        var filled = 0;
+        var skipped = 0;
+        matrix.forEach(function (cells, offset) {
+            var row = state.rows[startIdx + offset];
+            if (!row) {
+                return;
+            }
+            var usual = field === 'usualScore' ? cells[0] : (cells.length > 1 ? cells[0] : '');
+            var exam = field === 'usualScore' ? (cells.length > 1 ? cells[1] : '') : cells[0];
+            var changed = false;
+            if (usual !== '' && usual !== undefined) {
+                if (isInvalid(usual)) {
+                    skipped = skipped + 1;
+                } else {
+                    setRowValue(row, 'usualScore', Number(usual));
+                    changed = true;
+                }
+            }
+            if (exam !== '' && exam !== undefined) {
+                if (isInvalid(exam)) {
+                    skipped = skipped + 1;
+                } else {
+                    setRowValue(row, 'examScore', Number(exam));
+                    changed = true;
+                }
+            }
+            if (changed) {
+                filled = filled + 1;
+            }
+        });
+        render();
+        var first = cellInput(startIdx, field);
+        if (first) {
+            first.focus();
+            first.select();
+        }
+        App.toast('已粘贴填充 ' + filled + ' 行' + (skipped > 0 ? '，跳过 ' + skipped + ' 个非法值' : ''), filled > 0 ? 'success' : 'error');
+    }
+
+    function collectDirtyRows() {
+        var rows = [];
+        state.rows.forEach(function (row, index) {
+            if (!row.dirty) {
+                return;
+            }
+            var usualEmpty = row.usualScore === '' || row.usualScore === null || row.usualScore === undefined;
+            var examEmpty = row.examScore === '' || row.examScore === null || row.examScore === undefined;
+            if (usualEmpty && examEmpty) {
+                if (row._usualScore !== null && row._usualScore !== undefined) {
+                    throw new Error('第 ' + (index + 1) + ' 行（' + row.studentName + '）：已录入的成绩不能清空，如需修改请填写新分数');
+                }
+                return;
+            }
+            if (usualEmpty || examEmpty) {
+                throw new Error('第 ' + (index + 1) + ' 行（' + row.studentName + '）：平时分与期末分需同时填写');
+            }
+            var usual = Number(row.usualScore);
+            var exam = Number(row.examScore);
+            if (isInvalid(row.usualScore) || isInvalid(row.examScore)) {
+                throw new Error('第 ' + (index + 1) + ' 行（' + row.studentName + '）：分数必须在 0~100 之间');
+            }
+            rows.push({
+                studentId: row.studentId,
+                usualScore: usual,
+                examScore: exam,
+                remark: row.remark || ''
+            });
+        });
+        return rows;
+    }
+
+    function focusFirstError() {
+        var invalid = document.querySelector('#entryBody input.input-error');
+        if (invalid) {
+            invalid.focus();
+            invalid.select();
+            return;
+        }
+        var partial = state.rows.findIndex(function (row) {
+            var usualEmpty = row.usualScore === '' || row.usualScore === null || row.usualScore === undefined;
+            var examEmpty = row.examScore === '' || row.examScore === null || row.examScore === undefined;
+            return usualEmpty !== examEmpty;
+        });
+        if (partial >= 0) {
+            var input = cellInput(partial, 'usualScore');
+            if (input) {
+                input.focus();
+                input.select();
+            }
+        }
+    }
+
+    async function saveDraft(button) {
+        if (state.locked) {
+            App.toast('该课程成绩已提交，请先解锁', 'error');
+            return false;
+        }
+        if (!state.courseId) {
+            App.toast('请先选择课程', 'error');
+            return false;
+        }
+        var rows;
+        try {
+            rows = collectDirtyRows();
+        } catch (error) {
+            App.toast(error.message, 'error');
+            focusFirstError();
+            return false;
+        }
+        if (rows.length === 0) {
+            App.toast('没有需要保存的修改');
+            return false;
+        }
+        App.setBusy(button, true, '保存中…');
+        try {
+            await App.api('/api/scores/batch', {
+                method: 'POST',
+                body: { courseId: Number(state.courseId), rows: rows }
+            });
+            state.rows.forEach(function (row) {
+                row._usualScore = row.usualScore;
+                row._examScore = row.examScore;
+                row._remark = row.remark || '';
+                row.dirty = false;
+                if (row.usualScore !== '' && row.usualScore !== null && row.usualScore !== undefined) {
+                    row.status = 'DRAFT';
+                }
+            });
+            state.savedAt = App.timeNow();
+            render();
+            App.toast('已保存 ' + rows.length + ' 行', 'success');
+            return true;
+        } catch (error) {
+            App.toast(error.message, 'error');
+            return false;
+        } finally {
+            App.setBusy(button, false);
+        }
+    }
+
+    async function reloadCourse() {
+        state.course = await App.api('/api/courses/' + state.courseId);
+        var rows = (await App.api('/api/scores/entry?courseId=' + state.courseId)) || [];
+        state.rows = rows.map(function (row) {
+            return Object.assign({}, row, {
+                _usualScore: row.usualScore,
+                _examScore: row.examScore,
+                _remark: row.remark || '',
+                dirty: false
+            });
+        });
+        state.locked = state.rows.some(function (row) {
+            return row.status === 'SUBMITTED';
+        });
+        render();
+    }
+
+    async function loadCourse() {
+        state.courseId = document.getElementById('courseSelect').value;
+        if (!state.courseId) {
+            state.course = null;
+            state.rows = [];
+            state.locked = false;
+            render();
+            return;
+        }
+        App.skeletonRows(document.getElementById('entryBody'), 9, 6);
+        await reloadCourse();
+    }
+
+    function bindActions() {
+        var body = document.getElementById('entryBody');
+        body.addEventListener('input', onInput);
+        body.addEventListener('keydown', onKeydown);
+        body.addEventListener('paste', onPaste);
+
+        document.getElementById('filterGroup').addEventListener('click', function (event) {
+            var button = event.target.closest('button[data-filter]');
+            if (!button) {
+                return;
+            }
+            state.filter = button.getAttribute('data-filter');
+            document.querySelectorAll('#filterGroup button').forEach(function (item) {
+                item.classList.toggle('is-active', item === button);
+            });
+            render();
+        });
+
+        document.getElementById('courseSelect').addEventListener('change', function () {
+            state.filter = 'all';
+            document.querySelectorAll('#filterGroup button').forEach(function (item) {
+                item.classList.toggle('is-active', item.getAttribute('data-filter') === 'all');
+            });
+            loadCourse().catch(function (error) {
+                App.toast(error.message, 'error');
+            });
+        });
+
+        document.getElementById('termSelect').addEventListener('change', function () {
+            loadCourses(document.getElementById('termSelect').value).catch(function (error) {
+                App.toast(error.message, 'error');
+            });
+        });
+
+        document.getElementById('saveBtn').addEventListener('click', function () {
+            saveDraft(document.getElementById('saveBtn'));
+        });
+
+        document.getElementById('submitBtn').addEventListener('click', async function () {
+            var button = this;
+            if (state.locked) {
+                App.toast('该课程成绩已提交，无需重复提交', 'error');
+                return;
+            }
+            if (!await App.confirm({
+                title: '提交本课程成绩',
+                message: '提交后学生即可查询，成绩转为只读；如需修改需先解锁。',
+                okText: '提交成绩'
+            })) {
+                return;
+            }
+            App.setBusy(button, true, '提交中…');
+            try {
+                var dirtyCount = collectDirtyRowsSafely();
+                if (dirtyCount === null) {
+                    return;
+                }
+                if (dirtyCount > 0) {
+                    var saved = await saveDraft(document.getElementById('saveBtn'));
+                    if (!saved) {
+                        return;
+                    }
+                }
+                await App.api('/api/scores/submit?courseId=' + state.courseId, { method: 'POST' });
+                App.toast('已提交，学生可查询', 'success');
+                await reloadCourse();
+            } catch (error) {
+                App.toast(error.message, 'error');
+            } finally {
+                App.setBusy(button, false);
+            }
+        });
+
+        document.getElementById('unlockBtn').addEventListener('click', async function () {
+            var button = this;
+            if (!state.courseId) {
+                App.toast('请先选择课程', 'error');
+                return;
+            }
+            if (!await App.confirm({
+                title: '解锁成绩',
+                message: '解锁后该课程成绩回到草稿状态，学生将暂时无法查询。',
+                okText: '解锁',
+                danger: true
+            })) {
+                return;
+            }
+            App.setBusy(button, true, '解锁中…');
+            try {
+                await App.api('/api/scores/unlock?courseId=' + state.courseId, { method: 'POST' });
+                App.toast('已解锁，可以修改', 'success');
+                await reloadCourse();
+            } catch (error) {
+                App.toast(error.message, 'error');
+            } finally {
+                App.setBusy(button, false);
+            }
+        });
+
+        window.addEventListener('beforeunload', function (event) {
+            if (hasDirty()) {
+                event.preventDefault();
+                event.returnValue = '';
+            }
+        });
+    }
+
+    function collectDirtyRowsSafely() {
+        try {
+            return collectDirtyRows().length;
+        } catch (error) {
+            App.toast(error.message, 'error');
+            focusFirstError();
+            return null;
+        }
+    }
+
+    async function loadCourses(termId) {
+        state.courses = (await App.api('/api/courses?termId=' + encodeURIComponent(termId))) || [];
+        var select = document.getElementById('courseSelect');
+        select.innerHTML = '<option value="">请选择课程</option>' + state.courses.map(function (course) {
+            return '<option value="' + course.id + '">' + App.esc(course.courseName) + '（' + App.esc(course.courseCode) + '）</option>';
+        }).join('');
+        return state.courses;
+    }
+
+    async function init() {
+        try {
+            state.terms = await App.api('/api/terms');
+            if (!state.terms || state.terms.length === 0) {
+                App.toast('暂无学期数据', 'error');
+                return;
+            }
+            var current = state.terms.find(function (item) {
+                return item.isCurrent === 1;
+            }) || state.terms[0];
+            var termSelect = document.getElementById('termSelect');
+            App.fillSelect(termSelect, state.terms, 'id', 'termName', current.id);
+
+            var preset = App.qs('courseId');
+            var select = document.getElementById('courseSelect');
+            var termId = current.id;
+
+            // 深链可能指向其他学期的课程：先按课程号反查学期，再切到对应学期
+            if (preset) {
+                try {
+                    var presetCourse = await App.api('/api/courses/' + encodeURIComponent(preset));
+                    var matched = presetCourse && state.terms.some(function (item) {
+                        return String(item.id) === String(presetCourse.termId);
+                    });
+                    if (matched) {
+                        termId = presetCourse.termId;
+                        termSelect.value = String(termId);
+                    }
+                } catch (e) {
+                    // 课程不存在时保持当前学期
+                }
+            }
+
+            await loadCourses(termId);
+
+            if (preset && state.courses.some(function (course) {
+                return String(course.id) === String(preset);
+            })) {
+                select.value = preset;
+            }
+
+            await loadCourse();
+        } catch (error) {
+            App.toast(error.message, 'error');
+        }
+    }
+
+    // 先绑定交互再拉数据：避免首屏点击在接口返回前被丢掉
+    bindActions();
+    init();
+</script>
+</body>
+</html>

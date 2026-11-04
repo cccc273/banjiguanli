@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('登录')}"></head>
+<body class="login-body">
+
+<div class="login-card" id="loginCard">
+    <h1>4A 班级学生成绩管理</h1>
+    <p class="login-sub">教师录入与统计分析 · 学生查询本人成绩</p>
+    <form id="loginForm" autocomplete="on">
+        <label>账号
+            <input type="text" id="username" name="username" autocomplete="username"
+                   placeholder="教师工号或学号" required>
+        </label>
+        <label>密码
+            <span class="input-wrap">
+                <input type="password" id="password" name="password" autocomplete="current-password"
+                       placeholder="登录密码" required>
+                <button type="button" class="icon-btn" id="togglePwd" title="显示密码" aria-label="显示密码">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                         stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z"></path>
+                        <circle cx="12" cy="12" r="2.6"></circle>
+                    </svg>
+                </button>
+            </span>
+        </label>
+        <button type="submit" class="btn btn-primary btn-block" id="loginBtn">登 录</button>
+    </form>
+    <div class="hint">
+        演示账号：教师 <b>teacher / 123456</b><br>
+        学生 <b>20241010001 / 123456</b>
+    </div>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    var card = document.getElementById('loginCard');
+    var button = document.getElementById('loginBtn');
+    var password = document.getElementById('password');
+    var toggle = document.getElementById('togglePwd');
+
+    toggle.addEventListener('click', function () {
+        var visible = password.type === 'text';
+        password.type = visible ? 'password' : 'text';
+        toggle.title = visible ? '显示密码' : '隐藏密码';
+        toggle.setAttribute('aria-label', toggle.title);
+        toggle.style.color = visible ? '' : 'var(--primary)';
+        password.focus();
+    });
+
+    function showError(message) {
+        App.toast(message, 'error');
+        card.classList.add('is-error');
+        setTimeout(function () {
+            card.classList.remove('is-error');
+        }, 700);
+    }
+
+    document.getElementById('loginForm').addEventListener('submit', async function (event) {
+        event.preventDefault();
+        App.setBusy(button, true, '登录中…');
+        try {
+            var data = await App.api('/api/auth/login', {
+                method: 'POST',
+                body: {
+                    username: document.getElementById('username').value.trim(),
+                    password: password.value
+                }
+            });
+            location.href = data && data.redirect ? data.redirect : '/';
+        } catch (error) {
+            showError(error.message);
+            App.setBusy(button, false);
+            password.select();
+        }
+    });
+
+    document.getElementById('username').focus();
+</script>
+</body>
+</html>

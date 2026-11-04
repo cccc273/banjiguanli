@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.banjiguanli.mapper.ScoreMapper">
+
+    <sql id="scoreColumns">
+        s.id,
+        s.student_id,
+        st.sno,
+        st.name AS student_name,
+        s.course_id,
+        c.course_name,
+        c.term_id,
+        t.term_name,
+        s.usual_score,
+        s.exam_score,
+        s.total_score,
+        s.is_pass,
+        s.status,
+        s.remark,
+        s.updated_at
+    </sql>
+
+    <select id="selectScorePage" resultType="com.example.banjiguanli.vo.ScoreRowVO">
+        SELECT <include refid="scoreColumns"/>
+        FROM tb_score s
+        JOIN tb_student st ON st.id = s.student_id
+        JOIN tb_course c ON c.id = s.course_id
+        LEFT JOIN tb_term t ON t.id = c.term_id
+        WHERE st.deleted = 0 AND c.deleted = 0
+        <if test="q.courseId != null">AND s.course_id = #{q.courseId}</if>
+        <if test="q.termId != null">AND c.term_id = #{q.termId}</if>
+        <if test="q.keyword != null and q.keyword != ''">
+            AND (st.name LIKE CONCAT('%', #{q.keyword}, '%') OR st.sno LIKE CONCAT('%', #{q.keyword}, '%'))
+        </if>
+        <choose>
+            <when test="q.sort == 'totalAsc'">ORDER BY s.total_score ASC, st.sno ASC</when>
+            <when test="q.sort == 'totalDesc'">ORDER BY s.total_score DESC, st.sno ASC</when>
+            <otherwise>ORDER BY st.sno ASC</otherwise>
+        </choose>
+    </select>
+
+    <select id="selectMyScores" resultType="com.example.banjiguanli.vo.ScoreRowVO">
+        SELECT <include refid="scoreColumns"/>
+        FROM tb_score s
+        JOIN tb_student st ON st.id = s.student_id
+        JOIN tb_course c ON c.id = s.course_id
+        LEFT JOIN tb_term t ON t.id = c.term_id
+        WHERE s.student_id = #{studentId} AND s.status = 'SUBMITTED' AND c.deleted = 0
+        <if test="termId != null">AND c.term_id = #{termId}</if>
+        ORDER BY t.term_code DESC, c.course_code ASC
+    </select>
+
+    <select id="selectEntryRows" resultType="com.example.banjiguanli.vo.EntryRowVO">
+        SELECT st.id AS student_id,
+               st.sno,
+               st.name AS student_name,
+               s.id AS score_id,
+               s.usual_score,
+               s.exam_score,
+               s.total_score,
+               s.is_pass,
+               s.status,
+               s.remark
+        FROM tb_student st
+        LEFT JOIN tb_score s ON s.student_id = st.id AND s.course_id = #{courseId}
+        WHERE st.class_id = #{classId} AND st.deleted = 0 AND st.status = 1
+        ORDER BY st.sno ASC
+    </select>
+
+    <update id="updateStatusByCourse">
+        UPDATE tb_score
+        SET status = #{status}, updated_by = #{updatedBy}, updated_at = #{updatedAt}
+        WHERE course_id = #{courseId}
+    </update>
+
+    <select id="countByCourseAndStatus" resultType="long">
+        SELECT COUNT(*) FROM tb_score WHERE course_id = #{courseId} AND status = #{status}
+    </select>
+
+    <select id="countByCourse" resultType="long">
+        SELECT COUNT(*) FROM tb_score WHERE course_id = #{courseId}
+    </select>
+</mapper>

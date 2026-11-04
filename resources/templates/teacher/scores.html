@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('成绩管理')}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar}"></header>
+
+<div class="container">
+    <div class="page-head">
+        <div>
+            <h2>成绩管理</h2>
+            <p class="sub" id="pageSub">按学期与课程查看、提交、导出成绩</p>
+        </div>
+        <div class="filters">
+            <label>学期 <select id="termSelect"></select></label>
+            <label>课程 <select id="courseSelect"></select></label>
+            <label>关键字 <input type="text" id="keyword" placeholder="学号或姓名"></label>
+            <label>排序
+                <select id="sortSelect">
+                    <option value="sno">按学号</option>
+                    <option value="totalDesc">总评分高到低</option>
+                    <option value="totalAsc">总评分低到高</option>
+                </select>
+            </label>
+            <button type="button" class="btn btn-primary" id="searchBtn">查询</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3>成绩记录</h3>
+            <div class="filters">
+                <button type="button" class="btn" id="entryBtn">录入 / 修改</button>
+                <button type="button" class="btn" id="submitBtn">提交成绩</button>
+                <button type="button" class="btn" id="unlockBtn">解锁修改</button>
+                <button type="button" class="btn" id="exportBtn">导出 CSV</button>
+            </div>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th class="sortable" data-sort="sno" title="点击按学号排序">学号<svg class="sort-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                            stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M8 13V4"/>
+                        <path d="M4.5 7.5L8 4l3.5 3.5"/>
+                    </svg></th>
+                    <th>姓名</th>
+                    <th>课程</th>
+                    <th class="num">平时分</th>
+                    <th class="num">期末分</th>
+                    <th class="num sortable" data-sort="total" title="点击切换总评排序">总评<svg class="sort-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                            stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M8 13V4"/>
+                        <path d="M4.5 7.5L8 4l3.5 3.5"/>
+                    </svg></th>
+                    <th>结果</th>
+                    <th>状态</th>
+                    <th>更新时间</th>
+                    <th>操作</th>
+                </tr>
+                </thead>
+                <tbody id="scoreBody">
+                <tr><td colspan="10" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="pager">
+            <span id="pagerInfo">-</span>
+            <button type="button" class="btn btn-sm" id="prevBtn">上一页</button>
+            <button type="button" class="btn btn-sm" id="nextBtn">下一页</button>
+        </div>
+    </div>
+
+    <footer th:replace="~{fragments/layout :: footer('提交后学生即可查询成绩')}"></footer>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    var state = { terms: [], courses: [], termId: null, courseId: '', keyword: '', sort: 'sno', page: 1, size: 20 };
+
+    function currentCourseId() {
+        var value = document.getElementById('courseSelect').value;
+        return value ? value : '';
+    }
+
+    function syncCourseActions() {
+        var hasCourse = !!currentCourseId();
+        ['entryBtn', 'submitBtn', 'unlockBtn', 'exportBtn'].forEach(function (id) {
+            document.getElementById(id).disabled = !hasCourse;
+        });
+        document.getElementById('pageSub').textContent = hasCourse
+            ? '当前课程：' + document.getElementById('courseSelect').selectedOptions[0].textContent
+            : '按学期与课程查看、提交、导出成绩；选中课程后可提交或导出';
+    }
+
+    async function loadCourses(termId, keepCourseId) {
+        state.courses = (await App.api('/api/courses?termId=' + encodeURIComponent(termId))) || [];
+        var select = document.getElementById('courseSelect');
+        select.innerHTML = '<option value="">全部课程</option>' + state.courses.map(function (course) {
+            return '<option value="' + course.id + '">' + App.esc(course.courseName) + '（' + App.esc(course.courseCode) + '）</option>';
+        }).join('');
+        if (keepCourseId) {
+            select.value = keepCourseId;
+        }
+        syncCourseActions();
+    }
+
+    async function loadScores() {
+        state.courseId = currentCourseId();
+        state.keyword = document.getElementById('keyword').value.trim();
+        state.sort = document.getElementById('sortSelect').value;
+        var params = new URLSearchParams();
+        params.set('page', state.page);
+        params.set('size', state.size);
+        params.set('sort', state.sort);
+        if (state.courseId) {
+            params.set('courseId', state.courseId);
+        }
+        if (state.termId) {
+            params.set('termId', state.termId);
+        }
+        if (state.keyword) {
+            params.set('keyword', state.keyword);
+        }
+        App.skeletonRows(document.getElementById('scoreBody'), 10, 6);
+        var result = await App.api('/api/scores?' + params.toString());
+        renderTable(result);
+    }
+
+    function renderTable(result) {
+        var records = (result && result.records) || [];
+        var body = document.getElementById('scoreBody');
+        if (records.length === 0) {
+            App.emptyRow(body, 10, '没有符合条件的成绩记录',
+                state.keyword ? '试试清空关键字，或切换到其他课程' : '该课程可能尚未录入成绩，可点击「录入 / 修改」开始');
+        } else {
+            body.innerHTML = records.map(function (row) {
+                return '<tr>'
+                    + '<td>' + App.esc(row.sno) + '</td>'
+                    + '<td>' + App.esc(row.studentName) + '</td>'
+                    + '<td>' + App.esc(row.courseName) + '</td>'
+                    + '<td class="num">' + App.money(row.usualScore, 1) + '</td>'
+                    + '<td class="num">' + App.money(row.examScore, 1) + '</td>'
+                    + '<td class="num"><strong>' + App.money(row.totalScore, 1) + '</strong></td>'
+                    + '<td>' + (row.isPass === 1
+                        ? '<span class="badge badge-pass">及格</span>'
+                        : '<span class="badge badge-fail">不及格</span>') + '</td>'
+                    + '<td>' + App.statusBadge(row.status) + '</td>'
+                    + '<td class="muted">' + App.esc(row.updatedAt || '-') + '</td>'
+                    + '<td><div class="row-actions"><a class="btn btn-sm" href="/teacher/scores/entry?courseId='
+                    + row.courseId + '">录入</a></div></td>'
+                    + '</tr>';
+            }).join('');
+        }
+        var total = result ? result.total : 0;
+        var pages = result ? result.pages : 0;
+        document.getElementById('pagerInfo').textContent =
+            '第 ' + (result ? result.page : 1) + ' / ' + (pages === 0 ? 1 : pages) + ' 页，共 ' + total + ' 条';
+        document.getElementById('prevBtn').disabled = !result || result.page <= 1;
+        document.getElementById('nextBtn').disabled = !result || result.page >= pages;
+        syncSortHeaders();
+    }
+
+    function syncSortHeaders() {
+        document.querySelectorAll('th.sortable').forEach(function (th) {
+            var key = th.getAttribute('data-sort');
+            var sorted = (key === 'sno' && state.sort === 'sno')
+                || (key === 'total' && state.sort.indexOf('total') === 0);
+            th.classList.toggle('is-sorted', sorted);
+            th.classList.toggle('is-desc', sorted && state.sort === 'totalDesc');
+        });
+    }
+
+    function reload() {
+        return loadScores().catch(function (error) {
+            App.toast(error.message, 'error');
+        });
+    }
+
+    function bindSort() {
+        document.querySelectorAll('th.sortable').forEach(function (th) {
+            th.addEventListener('click', function () {
+                var key = th.getAttribute('data-sort');
+                var select = document.getElementById('sortSelect');
+                if (key === 'sno') {
+                    state.sort = 'sno';
+                } else {
+                    state.sort = state.sort === 'totalDesc' ? 'totalAsc' : 'totalDesc';
+                }
+                select.value = state.sort;
+                state.page = 1;
+                reload();
+            });
+        });
+    }
+
+    function bindActions() {
+        document.getElementById('searchBtn').addEventListener('click', function () {
+            state.page = 1;
+            reload();
+        });
+
+        document.getElementById('keyword').addEventListener('keydown', function (event) {
+            if (event.key === 'Enter') {
+                state.page = 1;
+                reload();
+            }
+        });
+
+        document.getElementById('prevBtn').addEventListener('click', function () {
+            state.page = Math.max(1, state.page - 1);
+            reload();
+        });
+
+        document.getElementById('nextBtn').addEventListener('click', function () {
+            state.page = state.page + 1;
+            reload();
+        });
+
+        document.getElementById('courseSelect').addEventListener('change', function () {
+            state.page = 1;
+            syncCourseActions();
+            reload();
+        });
+
+        document.getElementById('entryBtn').addEventListener('click', function () {
+            var courseId = currentCourseId();
+            if (!courseId) {
+                App.toast('请先选择一门课程', 'error');
+                return;
+            }
+            location.href = '/teacher/scores/entry?courseId=' + courseId;
+        });
+
+        document.getElementById('submitBtn').addEventListener('click', async function () {
+            var courseId = currentCourseId();
+            if (!courseId) {
+                App.toast('请先选择一门课程', 'error');
+                return;
+            }
+            if (!await App.confirm({
+                title: '提交本课程成绩',
+                message: '提交后学生即可查询该课程成绩，成绩转为只读。',
+                okText: '提交成绩'
+            })) {
+                return;
+            }
+            var button = this;
+            App.setBusy(button, true, '提交中…');
+            try {
+                await App.api('/api/scores/submit?courseId=' + courseId, { method: 'POST' });
+                App.toast('提交成功', 'success');
+                await loadScores();
+            } catch (error) {
+                App.toast(error.message, 'error');
+            } finally {
+                App.setBusy(button, false);
+            }
+        });
+
+        document.getElementById('unlockBtn').addEventListener('click', async function () {
+            var courseId = currentCourseId();
+            if (!courseId) {
+                App.toast('请先选择一门课程', 'error');
+                return;
+            }
+            if (!await App.confirm({
+                title: '解锁成绩',
+                message: '解锁后该课程成绩回到草稿状态，学生暂时无法查询。',
+                okText: '解锁',
+                danger: true
+            })) {
+                return;
+            }
+            var button = this;
+            App.setBusy(button, true, '解锁中…');
+            try {
+                await App.api('/api/scores/unlock?courseId=' + courseId, { method: 'POST' });
+                App.toast('已解锁', 'success');
+                await loadScores();
+            } catch (error) {
+                App.toast(error.message, 'error');
+            } finally {
+                App.setBusy(button, false);
+            }
+        });
+
+        document.getElementById('exportBtn').addEventListener('click', function () {
+            var courseId = currentCourseId();
+            if (!courseId) {
+                App.toast('请先选择一门课程', 'error');
+                return;
+            }
+            location.href = '/api/scores/export?courseId=' + courseId;
+        });
+    }
+
+    async function init() {
+        try {
+            state.terms = await App.api('/api/terms');
+            if (!state.terms || state.terms.length === 0) {
+                App.toast('暂无学期数据', 'error');
+                return;
+            }
+            var current = state.terms.find(function (item) {
+                return item.isCurrent === 1;
+            }) || state.terms[0];
+            var termSelect = document.getElementById('termSelect');
+            App.fillSelect(termSelect, state.terms, 'id', 'termName', current.id);
+            state.termId = current.id;
+
+            await loadCourses(state.termId, null);
+
+            termSelect.addEventListener('change', function () {
+                state.termId = termSelect.value;
+                state.page = 1;
+                loadCourses(state.termId, null).then(function () {
+                    return loadScores();
+                }).catch(function (error) {
+                    App.toast(error.message, 'error');
+                });
+            });
+
+            var preset = App.qs('courseId');
+            var courseSelect = document.getElementById('courseSelect');
+            if (preset && state.courses.some(function (course) {
+                return String(course.id) === String(preset);
+            })) {
+                courseSelect.value = preset;
+                syncCourseActions();
+            }
+
+            await loadScores();
+        } catch (error) {
+            App.toast(error.message, 'error');
+        }
+    }
+
+    // 先绑定交互再拉数据：网络较慢时首屏点击也不会被丢掉
+    bindActions();
+    bindSort();
+    init();
+</script>
+</body>
+</html>

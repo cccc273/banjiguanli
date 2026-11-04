@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('统计分析')}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar}"></header>
+
+<div class="container">
+    <div class="page-head">
+        <div>
+            <h2>统计分析</h2>
+            <p class="sub" id="pageSub">仅统计已提交成绩，草稿与未录入不计入</p>
+        </div>
+        <div class="filters">
+            <label>学期 <select id="termSelect"></select></label>
+            <label>课程 <select id="courseSelect"></select></label>
+        </div>
+    </div>
+
+    <div class="metrics">
+        <div class="metric">
+            <div class="label">课程平均分</div>
+            <div class="value" id="metricAvg">-</div>
+            <div class="sub">已提交成绩均值</div>
+        </div>
+        <div class="metric">
+            <div class="label">及格率</div>
+            <div class="value" id="metricPass">-</div>
+            <div class="sub" id="subPass">及格人数 / 已提交人数</div>
+        </div>
+        <div class="metric">
+            <div class="label">最高分</div>
+            <div class="value" id="metricMax">-</div>
+            <div class="sub" id="subMax">-</div>
+        </div>
+        <div class="metric">
+            <div class="label">最低分</div>
+            <div class="value" id="metricMin">-</div>
+            <div class="sub" id="subMin">-</div>
+        </div>
+        <div class="metric">
+            <div class="label">提交进度</div>
+            <div class="value" id="metricCount">-</div>
+            <div class="sub" id="subCount">已提交 / 班级人数</div>
+        </div>
+        <div class="metric">
+            <div class="label">草稿记录</div>
+            <div class="value" id="metricDraft">-</div>
+            <div class="sub" id="subDraft">尚未计入统计</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3>分数段分布</h3>
+            <span class="muted" id="segHint">仅统计已提交成绩</span>
+        </div>
+        <div class="bars" id="segmentBars">
+            <div class="empty">暂无数据</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3>本学期课程对比</h3>
+            <span class="muted">平均分条形按 100 分制折算</span>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th>课程</th>
+                    <th class="num">已提交</th>
+                    <th class="num">草稿</th>
+                    <th>平均分</th>
+                    <th class="num">及格率</th>
+                    <th class="num">最高分</th>
+                    <th class="num">最低分</th>
+                    <th>状态</th>
+                </tr>
+                </thead>
+                <tbody id="compareBody">
+                <tr><td colspan="8" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <footer th:replace="~{fragments/layout :: footer('仅统计已提交成绩')}"></footer>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    var state = { terms: [], courses: [], termId: null, courseId: null };
+
+    function recordBadge(status) {
+        if (status === 'SUBMITTED') {
+            return '<span class="badge badge-pass">已提交</span>';
+        }
+        if (status === 'DRAFT') {
+            return '<span class="badge badge-draft">草稿</span>';
+        }
+        return '<span class="badge badge-empty">未录入</span>';
+    }
+
+    function resetMetrics(text) {
+        ['metricAvg', 'metricPass', 'metricMax', 'metricMin', 'metricCount', 'metricDraft'].forEach(function (id) {
+            document.getElementById(id).textContent = '-';
+        });
+        document.getElementById('subPass').textContent = '及格人数 / 已提交人数';
+        document.getElementById('subMax').textContent = '-';
+        document.getElementById('subMin').textContent = '-';
+        document.getElementById('subCount').textContent = '已提交 / 班级人数';
+        document.getElementById('subDraft').textContent = '尚未计入统计';
+        document.getElementById('segmentBars').innerHTML =
+            '<div class="empty"><div class="empty-title">' + text + '</div><div class="empty-desc">选择课程后查看分数段分布</div></div>';
+    }
+
+    async function loadCourseStats(courseId) {
+        state.courseId = courseId;
+        if (!courseId) {
+            resetMetrics('暂无课程');
+            return;
+        }
+        document.getElementById('segmentBars').innerHTML = '<div class="empty">统计中…</div>';
+        var stats = await App.api('/api/stats/course/' + courseId);
+        var total = Number(stats.totalCount || 0);
+        var classSize = Number(stats.classSize || 0);
+        var passCount = stats.passRate === null || stats.passRate === undefined
+            ? 0
+            : Math.round(Number(stats.passRate) * total / 100);
+
+        document.getElementById('metricAvg').textContent = App.money(stats.avgScore, 2);
+        document.getElementById('metricPass').textContent = App.percent(stats.passRate);
+        document.getElementById('metricMax').textContent = App.money(stats.maxScore, 1);
+        document.getElementById('metricMin').textContent = App.money(stats.minScore, 1);
+        document.getElementById('metricCount').textContent = total + ' / ' + classSize;
+        document.getElementById('metricDraft').textContent = Number(stats.draftCount || 0) + ' 条';
+        document.getElementById('subPass').textContent = total === 0
+            ? '暂无已提交成绩' : passCount + ' / ' + total + ' 人及格';
+        document.getElementById('subMax').textContent = '满分 100 分';
+        document.getElementById('subMin').textContent = '及格线 ' + stats.passScore + ' 分';
+        document.getElementById('subCount').textContent = classSize === 0
+            ? '班级人数未知' : '已提交 / 班级 ' + classSize + ' 人';
+        document.getElementById('subDraft').textContent = Number(stats.draftCount || 0) > 0
+            ? '草稿成绩在提交后计入' : '没有待提交的草稿';
+        document.getElementById('segHint').textContent =
+            stats.courseName + ' · 及格线 ' + stats.passScore + ' 分 · 仅统计已提交成绩';
+        document.getElementById('pageSub').textContent =
+            stats.courseName + ' · 平均分、及格率与分数段分布';
+        renderSegments(stats.segments || []);
+    }
+
+    function renderSegments(segments) {
+        var box = document.getElementById('segmentBars');
+        var total = segments.reduce(function (sum, item) {
+            return sum + Number(item.count || 0);
+        }, 0);
+        if (total === 0) {
+            box.innerHTML = '<div class="empty"><div class="empty-title">暂无已提交成绩</div>'
+                + '<div class="empty-desc">提交该课程成绩后即可查看分布</div></div>';
+            return;
+        }
+        var max = Math.max.apply(null, segments.map(function (item) {
+            return Number(item.count || 0);
+        }));
+        var ordered = segments.slice().reverse();
+        box.innerHTML = ordered.map(function (item) {
+            var count = Number(item.count || 0);
+            var width = max === 0 ? 0 : Math.round(count * 100 / max);
+            var rate = count * 100 / total;
+            var fail = String(item.segment).indexOf('以下') >= 0;
+            return '<div class="bar-row" title="' + App.esc(item.segment) + '：' + count + ' 人，占 ' + App.percent(rate) + '">'
+                + '<span class="bar-label">' + App.esc(item.segment) + '</span>'
+                + '<div class="bar-track"><div class="bar-fill' + (fail ? ' is-fail' : '') + '" data-fill="' + width + '"></div></div>'
+                + '<span class="bar-value">' + count + ' 人 · ' + App.percent(rate) + '</span>'
+                + '</div>';
+        }).join('');
+        App.animateFills(box);
+    }
+
+    async function loadCompare(termId) {
+        App.skeletonRows(document.getElementById('compareBody'), 8, 5);
+        var list = (await App.api('/api/stats/class?termId=' + encodeURIComponent(termId))) || [];
+        var body = document.getElementById('compareBody');
+        if (list.length === 0) {
+            App.emptyRow(body, 8, '该学期暂无课程', '在「课程管理」中添加课程后即可查看对比');
+            return;
+        }
+        body.innerHTML = list.map(function (item) {
+            var avg = item.avgScore === null || item.avgScore === undefined ? null : Number(item.avgScore);
+            var percent = avg === null ? 0 : Math.max(0, Math.min(100, avg));
+            var fillClass = avg === null ? 'is-idle' : (avg < 60 ? 'is-warn' : '');
+            var avgCell = avg === null
+                ? '<span class="muted">-</span>'
+                : '<div class="mini-bar"><div class="progress"><div class="progress-fill ' + fillClass
+                + '" data-fill="' + percent + '"></div></div><span>' + App.money(avg, 2) + '</span></div>';
+            return '<tr>'
+                + '<td>' + App.esc(item.courseName) + '</td>'
+                + '<td class="num">' + Number(item.submittedCount || 0) + '</td>'
+                + '<td class="num">' + Number(item.draftCount || 0) + '</td>'
+                + '<td>' + avgCell + '</td>'
+                + '<td class="num">' + App.percent(item.passRate) + '</td>'
+                + '<td class="num">' + App.money(item.maxScore, 1) + '</td>'
+                + '<td class="num">' + App.money(item.minScore, 1) + '</td>'
+                + '<td>' + recordBadge(item.recordStatus) + '</td>'
+                + '</tr>';
+        }).join('');
+        App.animateFills(body);
+    }
+
+    async function loadCourses(termId, presetCourseId) {
+        state.courses = (await App.api('/api/courses?termId=' + encodeURIComponent(termId))) || [];
+        var select = document.getElementById('courseSelect');
+        select.innerHTML = '<option value="">请选择课程</option>' + state.courses.map(function (course) {
+            return '<option value="' + course.id + '">' + App.esc(course.courseName) + '（' + App.esc(course.courseCode) + '）</option>';
+        }).join('');
+        if (presetCourseId && state.courses.some(function (course) {
+            return String(course.id) === String(presetCourseId);
+        })) {
+            select.value = presetCourseId;
+        } else if (state.courses.length > 0) {
+            select.value = state.courses[0].id;
+        }
+    }
+
+    async function init() {
+        try {
+            state.terms = await App.api('/api/terms');
+            if (!state.terms || state.terms.length === 0) {
+                App.toast('暂无学期数据', 'error');
+                return;
+            }
+            var current = state.terms.find(function (item) {
+                return item.isCurrent === 1;
+            }) || state.terms[0];
+            var termSelect = document.getElementById('termSelect');
+            App.fillSelect(termSelect, state.terms, 'id', 'termName', current.id);
+            state.termId = current.id;
+
+            await loadCourses(state.termId, App.qs('courseId'));
+            await loadCompare(state.termId);
+            await loadCourseStats(document.getElementById('courseSelect').value);
+
+            termSelect.addEventListener('change', function () {
+                state.termId = termSelect.value;
+                loadCourses(state.termId, null)
+                    .then(function () {
+                        return loadCompare(state.termId);
+                    })
+                    .then(function () {
+                        return loadCourseStats(document.getElementById('courseSelect').value);
+                    })
+                    .catch(function (error) {
+                        App.toast(error.message, 'error');
+                    });
+            });
+
+            document.getElementById('courseSelect').addEventListener('change', function (event) {
+                loadCourseStats(event.target.value).catch(function (error) {
+                    App.toast(error.message, 'error');
+                });
+            });
+        } catch (error) {
+            App.toast(error.message, 'error');
+        }
+    }
+
+    init();
+</script>
+</body>
+</html>

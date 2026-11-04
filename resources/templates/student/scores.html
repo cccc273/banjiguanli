@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments/layout :: head('我的成绩')}"></head>
+<body>
+<header th:replace="~{fragments/layout :: topbar}"></header>
+
+<div class="container">
+    <div class="page-head">
+        <h2>我的成绩</h2>
+        <div class="filters">
+            <label>学期 <select id="termSelect"></select></label>
+        </div>
+    </div>
+
+    <div class="metrics">
+        <div class="metric">
+            <div class="label">学期平均分</div>
+            <div class="value" id="metricAvg">-</div>
+            <div class="sub">按已提交课程计算</div>
+        </div>
+        <div class="metric">
+            <div class="label">及格门数</div>
+            <div class="value" id="metricPass">-</div>
+            <div class="sub" id="subPass">及格 / 已出分门数</div>
+        </div>
+        <div class="metric">
+            <div class="label">班级排名</div>
+            <div class="value" id="metricRank">-</div>
+            <div class="sub" id="subRank">按学期平均分排序</div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-head">
+            <h3>成绩明细</h3>
+            <span class="muted" id="studentHint"></span>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th>课程</th>
+                    <th class="num">平时分</th>
+                    <th class="num">期末分</th>
+                    <th class="num">总评</th>
+                    <th>结果</th>
+                    <th>教师备注</th>
+                </tr>
+                </thead>
+                <tbody id="scoreBody">
+                <tr><td colspan="6" class="empty">加载中…</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <p class="card-foot">
+            总评 = 平时分 × 权重 + 期末分 × 权重，及格线 60 分；仅显示教师已提交的成绩。
+        </p>
+    </div>
+
+    <footer th:replace="~{fragments/layout :: footer('如需更正成绩，请联系任课教师')}"></footer>
+</div>
+
+<script th:src="@{/js/app.js}"></script>
+<script>
+    const state = { terms: [], termId: null };
+
+    async function load(termId) {
+        var params = termId ? ('?termId=' + encodeURIComponent(termId)) : '';
+        App.skeletonRows(document.getElementById('scoreBody'), 6, 4);
+        var list = (await App.api('/api/scores/my' + params)) || [];
+        var stats = await App.api('/api/stats/my' + params);
+
+        var body = document.getElementById('scoreBody');
+        if (list.length === 0) {
+            App.emptyRow(body, 6, '该学期暂无已提交成绩', '教师提交成绩后即可在此查看');
+        } else {
+            body.innerHTML = list.map(function (row) {
+                return '<tr>'
+                    + '<td>' + App.esc(row.courseName) + '</td>'
+                    + '<td class="num">' + App.money(row.usualScore, 1) + '</td>'
+                    + '<td class="num">' + App.money(row.examScore, 1) + '</td>'
+                    + '<td class="num"><strong>' + App.money(row.totalScore, 1) + '</strong></td>'
+                    + '<td>' + (row.isPass === 1
+                        ? '<span class="badge badge-pass">及格</span>'
+                        : '<span class="badge badge-fail">不及格</span>') + '</td>'
+                    + '<td><span class="cell-ellipsis is-wide muted" title="' + App.esc(row.remark || '') + '">'
+                    + (row.remark ? App.esc(row.remark) : '-') + '</span></td>'
+                    + '</tr>';
+            }).join('');
+        }
+
+        document.getElementById('metricAvg').textContent = App.money(stats.avgScore, 2);
+        document.getElementById('metricPass').textContent =
+            Number(stats.passCount || 0) + ' / ' + Number(stats.totalCount || 0) + ' 门';
+        document.getElementById('metricRank').textContent =
+            stats.rank ? (stats.rank + ' / ' + Number(stats.classSize || 0)) : '-';
+        document.getElementById('subPass').textContent =
+            Number(stats.totalCount || 0) === 0 ? '本学期暂无成绩' : '及格 / 已出分门数';
+        document.getElementById('subRank').textContent =
+            Number(stats.classSize || 0) === 0 ? '暂无班级人数' : '班级共 ' + Number(stats.classSize || 0) + ' 人';
+        document.getElementById('studentHint').textContent =
+            (stats.studentName || '') + (stats.sno ? '（' + stats.sno + '）' : '');
+    }
+
+    async function init() {
+        try {
+            state.terms = await App.api('/api/terms');
+            const select = document.getElementById('termSelect');
+            if (!state.terms || state.terms.length === 0) {
+                App.toast('暂无学期数据', 'error');
+                return;
+            }
+            const current = state.terms.find(function (item) {
+                return item.isCurrent === 1;
+            }) || state.terms[0];
+            App.fillSelect(select, state.terms, 'id', 'termName', current.id);
+            select.addEventListener('change', function () {
+                load(select.value).catch(function (error) {
+                    App.toast(error.message, 'error');
+                });
+            });
+            await load(current.id);
+        } catch (error) {
+            App.toast(error.message, 'error');
+        }
+    }
+
+    init();
+</script>
+</body>
+</html>
