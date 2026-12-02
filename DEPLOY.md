@@ -106,6 +106,7 @@ $CATALINA_HOME\bin\startup.bat  # Windows
 
 | 步骤 | URL | 期望结果 |
 |------|-----|----------|
+| 0. 健康检查 | `http://localhost:8080/banjiguanli/health` | 返回 `app=UP` / `db=UP` |
 | 1. 登录页 | `http://localhost:8080/banjiguanli/login.jsp` | 显示登录表单 |
 | 2. 登录 | 用户名 `admin` / 密码 `123456` | 跳转学生列表 |
 | 3. 学生列表 | `http://localhost:8080/banjiguanli/student/list` | 看到 3 条测试数据 |
@@ -115,7 +116,17 @@ $CATALINA_HOME\bin\startup.bat  # Windows
 | 7. 注销 | 导航栏"注销" | 回到登录页 |
 | 8. 未登录拦截 | 手动访问 `/banjiguanli/student/list` | 被重定向到登录页 |
 
-### Step 6. 关闭 Tomcat
+### Step 6. 一键验证（推荐）
+
+部署完不想一条条点，可以直接跑仓库里的验证脚本，它会依次检查健康接口、登录跳转、列表页渲染：
+
+```bash
+python scripts/verify_deploy.py http://localhost:8080/banjiguanli
+```
+
+输出三行 `[PASS]` 才算部署成功；任何一行 `[FAIL]` 会打印原因，配合下面 FAQ 定位。
+
+### Step 7. 关闭 Tomcat
 
 ```bash
 $CATALINA_HOME/bin/shutdown.sh   # Linux/macOS
@@ -239,6 +250,8 @@ banjiguanli/
 ├── pom.xml                   # Maven 构建配置
 ├── sql/
 │   └── init.sql              # 数据库初始化脚本
+├── scripts/
+│   └── verify_deploy.py      # 部署后一键验证（探活/登录/列表）
 ├── src/main/
 │   ├── resources/
 │   │   └── db.properties     # 数据库连接（可被 -D 覆盖）
