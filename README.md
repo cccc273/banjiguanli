@@ -58,9 +58,12 @@ src/main/java/com/chenchen/banjiguanli/
 
 详见 [DEPLOY.md](./DEPLOY.md)，支持手动部署与 Docker 一键部署两种方式。
 
-## 配对部署验证
+## 独立部署验证
 
-本项目已由 **刘洋**（软件工程2班，学号 24110741092）在
-**Windows 10 + JDK 11 + Maven 3.9 + Tomcat 9.0 + MySQL 8.0** 环境中，
-从 `git clone` 开始独立部署成功，登录与成绩录入流程验证通过。
-详见搭档仓库中的部署记录与实验七报告。
+本项目已在**第二套独立环境**中，仅依据 `DEPLOY.md` 从 `git clone` 开始完整复现部署并验证通过：
+
+- 环境：Windows 11 + JDK 11.0.33.1 + Maven 3.9.9 + Tomcat 9.0.99（新实例，HTTP 8090）+ MySQL 8.0.29（新库 banjiguanli2）
+- 结果：登录页、学生列表、`/health` 健康检查全部正常，库内 3 名学生 / 4 条成绩初始化正确
+- 可复现验证命令：`python scripts/verify_deploy.py http://localhost:8090/banjiguanli`
+
+> 说明：原计划的搭档互测因操作期间外网无法访问 github.com，改为离线仓库包交付 + 独立环境复现，过程与结论记录在实验六、实验七报告中。
